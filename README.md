@@ -1,0 +1,1 @@
+## This Project show how to create a flask application and run it in a docker container, and deploy it to github actions.

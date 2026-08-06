@@ -1,0 +1,104 @@
+# ------------------------------------------------------------------
+# Workflow name — appears in the GitHub Actions UI tab
+# ------------------------------------------------------------------
+name: CI/CD for Dockerized Flask App
+
+# ------------------------------------------------------------------
+# Trigger configuration:
+#   • Runs on every push to the 'main' branch
+#   • Runs on every pull request targeting the 'main' branch
+# This ensures code is tested before merging and after every merge.
+# ------------------------------------------------------------------
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# ==================================================================
+# JOBS — two sequential stages: test first, then build & publish
+# ==================================================================
+jobs:
+
+  # ----------------------------------------------------------------
+  # JOB 1: build-and-test
+  # Purpose: Install dependencies and run the test suite to verify
+  #          that the Flask application works correctly before
+  #          building a Docker image.
+  # ----------------------------------------------------------------
+  build-and-test:
+    runs-on: ubuntu-latest  # Use the latest Ubuntu runner provided by GitHub
+
+    steps:
+      # Step 1: Clone the repository code onto the runner
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Step 2: Install Python 3.9 so we can run our Flask app & tests
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.9"
+
+      # Step 3: Upgrade pip and install the project's dependencies
+      #         - flask  : the web framework used by the app
+      #         - pytest : the testing framework for running unit tests
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install flask
+          pip install pytest
+
+      # Step 4: Execute the test suite (pytest auto-discovers test files)
+      #         If any test fails, this step fails and the workflow stops,
+      #         preventing a broken image from being published.
+      - name: Run tests
+        run: |
+          pytest
+
+  # ----------------------------------------------------------------
+  # JOB 2: build-and-publish
+  # Purpose: Build a Docker image from the Dockerfile and push it
+  #          to Docker Hub. This job only runs AFTER 'build-and-test'
+  #          succeeds (enforced by the 'needs' key).
+  # ----------------------------------------------------------------
+  build-and-publish:
+    needs: build-and-test      # Wait for tests to pass before building
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1: Clone the repo again (each job gets a fresh runner)
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2: Set up Docker Buildx — an extended builder that
+      #         supports advanced features like layer caching and
+      #         multi-platform builds.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      # Step 3: Authenticate with Docker Hub using credentials
+      #         stored as GitHub repository secrets.
+      #         (Settings → Secrets → Actions → DOCKERHUB_USERNAME / DOCKERHUB_PASSWORD)
+      - name: Login to DockerHub
+        uses: docker/login-action@v2
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      # Step 4: Build the Docker image from the repo's Dockerfile
+      #         and push it to Docker Hub with the 'latest' tag.
+      #         'context: .' means the build context is the repo root.
+      - name: Build and Push Docker Image
+        id: docker_build  # ID lets later steps reference this step's outputs
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/flasktest-app:latest
+
+      # Step 5: Print the image digest (a unique SHA256 hash) to the
+      #         workflow logs. Useful for verifying exactly which image
+      #         was published and for audit / rollback purposes.
+      - name: Image Digest
+        run: echo "${{ steps.docker_build.outputs.digest }}"
